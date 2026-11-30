@@ -1441,6 +1441,7 @@ function stepForm() {
         DOM.nextBtn.style.pointerEvents = "auto";
         DOM.nextBtn.style.opacity = "1";
         isSubmittingToAPI = false;
+        window.__opfContractSubmitting = false;
       }
     }
   }
@@ -1451,7 +1452,7 @@ function stepForm() {
   DOM.nextBtn?.addEventListener("click", async (e) => {
     e.preventDefault();
 
-    if (isSubmittingToAPI) return;
+    if (isSubmittingToAPI || window.__opfContractSubmitting) return;
 
     captureCurrentStepData();
 
@@ -1461,6 +1462,7 @@ function stepForm() {
       window.scrollTo(0, 0);
     } else {
       isSubmittingToAPI = true;
+      window.__opfContractSubmitting = true;
 
       DOM.nextBtn.disabled = true;
       DOM.nextBtn.style.pointerEvents = "none";
@@ -1492,7 +1494,13 @@ function stepForm() {
 // --- INITIALIZATION ---
 // ==========================================
 
+// The page fires DOMContentLoaded more than once (seen live 30.11.2026:
+// every form handler ran twice). Two stepForm() instances each have their
+// own submit lock, so one click sent two contract requests at the same time
+// and Magicline created two members. Initialise only once per page load.
 async function initFunction() {
+  if (window.__opfContractFormInit) return;
+  window.__opfContractFormInit = true;
   await getProduct();
   stepForm();
 }
