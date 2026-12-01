@@ -1,16 +1,16 @@
 // Contract creation proxy (Magicline Connect API).
 //
-// Duplicate protection (2026-11): one Magicline customer per e-mail address.
-// Before a contract is created, the proxy searches Magicline (Open API,
-// POST /v1/customers/search, scope CUSTOMER_READ) for an existing customer
-// with the same e-mail address.
-//   - Same person created in the last RETRY_WINDOW_MINUTES (typical case:
-//     the first request succeeded, but the browser got an error/timeout and
-//     the user submitted again): return 200 with the existing customer
-//     instead of creating a second contract. The website shows the normal
-//     success state.
-//   - Any other existing customer with that e-mail: return 409
-//     EMAIL_ALREADY_REGISTERED with a German message that the website shows.
+// Duplicate protection: before a contract is created, the proxy searches
+// Magicline (Open API, POST /v1/customers/search, scope CUSTOMER_READ) for
+// customers with the same e-mail address that were created in the last
+// RETRY_WINDOW_MINUTES. Only those count as duplicates (double submit or
+// retry after an error/timeout):
+//   - Same person: return 200 with the existing customer instead of
+//     creating a second contract. The website shows the normal success state.
+//   - Other person with that e-mail: return 409 EMAIL_ALREADY_REGISTERED.
+// Older customers with the same e-mail (day pass, prospects, former members)
+// are NOT blocked since 01.12.2026, so they can sign up online again. In that
+// case Magicline creates a second profile that the studio merges.
 // If the search itself fails (API down, missing scope), the contract is
 // still created (fail open), so online sales are never blocked by the check.
 // Additionally, requests for the same e-mail that arrive while another one is
@@ -178,10 +178,15 @@ export default async function handler(req, res) {
     // 3. Existing customer in Magicline with this e-mail
     const existing = await findCustomersByEmail(email);
 
-    if (existing && existing.length > 0) {
-      const retryMatch = existing.find(
-        (c) => isSamePerson(c, payload.customer) && isRecent(c),
+    const recent = existing ? existing.filter(isRecent) : [];
+    if (existing && existing.length > recent.length) {
+      console.log(
+        `[API Proxy] E-mail already used by ${existing.length - recent.length} older customer(s), allowed`,
       );
+    }
+
+    if (recent.length > 0) {
+      const retryMatch = recent.find((c) => isSamePerson(c, payload.customer));
       if (retryMatch) {
         console.warn(
           `[API Proxy] Duplicate prevented (retry of ${retryMatch.customerNumber || retryMatch.id})`,
@@ -193,7 +198,7 @@ export default async function handler(req, res) {
         });
       }
       console.warn(
-        `[API Proxy] Duplicate prevented: e-mail already used by ${existing.length} customer(s)`,
+        `[API Proxy] Duplicate prevented: e-mail used by ${recent.length} customer(s) created in the last ${RETRY_WINDOW_MINUTES} min`,
       );
       return res.status(409).json({
         errorCodes: ["EMAIL_ALREADY_REGISTERED"],
